@@ -1,0 +1,80 @@
+import math, random
+
+TAU = 2.0 * math.pi
+
+def in_gaps(theta, gaps):
+    t = theta % TAU
+    for s, e in gaps:
+        s %= TAU; e %= TAU
+        if s <= e:
+            if s <= t <= e: return True
+        elif t >= s or t <= e: return True
+    return False
+
+def angular_diff(a, b):
+    return abs((a - b + math.pi) % TAU - math.pi)
+
+def random_gaps(rng, n_gaps, width_range=(0.15, 0.60)):
+    return [(s := rng.uniform(0, TAU), s + rng.uniform(*width_range))
+            for _ in range(n_gaps)]
+
+def run(gaps_a, gaps_b, phi_a0, phi_b0, omega_a0, omega_b0,
+        steps, dt=0.25, contact_angle=0.0, window=0.28, gamma=0.20):
+    phi_a, phi_b = phi_a0, phi_b0
+    om_a, om_b = omega_a0, omega_b0
+    traj, events = [], []
+    for step in range(steps):
+        th_a, th_b = phi_a % TAU, phi_b % TAU
+        traj.append((th_a, th_b))
+        near = (angular_diff(th_a, contact_angle) <= window
+                and angular_diff(th_b, contact_angle) <= window)
+        ga, gb = in_gaps(th_a, gaps_a), in_gaps(th_b, gaps_b)
+        if near and not ga and not gb:
+            om_a, om_b = (1-gamma)*om_a + gamma*om_b, (1-gamma)*om_b + gamma*om_a
+            events.append("TANG")
+        elif near and (ga or gb):
+            events.append("PASS")
+        phi_a += om_a * dt
+        phi_b += om_b * dt
+    return traj, events, (om_a, om_b)
+
+def path_distance(t1, t2, s):
+    a1, b1 = t1[s]; a2, b2 = t2[s]
+    return math.hypot(angular_diff(a1, a2), angular_diff(b1, b2))
+
+def lyapunov_experiment(n_trials=40, steps=1500, dt=0.25, eps=1e-6, seed=7):
+    """يقدّر أكبر مُقياس لايبونوف عبر انحراف مسارين مضطربين بفجوات عشوائية."""
+    random.seed(seed)
+    log_sum, cnt = [0.0]*steps, [0]*steps
+    seq_div, final_spread = 0, []
+    for trial in range(n_trials):
+        rng = random.Random(2000 + trial)
+        gaps_a = random_gaps(rng, 4)
+        gaps_b = random_gaps(rng, 2)
+        base = dict(phi_a0=0.05, phi_b0=0.10, omega_a0=1.350, omega_b0=1.340)
+        t1, e1, f1 = run(gaps_a, gaps_b, steps=steps, dt=dt, **base)
+        t2, e2, f2 = run(gaps_a, gaps_b, steps=steps, dt=dt,
+                         **{**base, "phi_b0": base["phi_b0"] + eps})
+        if e1 != e2:
+            seq_div += 1
+        for s in range(1, steps):
+            d = path_distance(t1, t2, s)
+            if d > 0:
+                log_sum[s] += math.log(d / eps); cnt[s] += 1
+        final_spread.append(f1[0])
+    xs, ys = [], []
+    for s in range(100, steps, 10):
+        if cnt[s] > 0:
+            xs.append(s*dt); ys.append(log_sum[s]/cnt[s])
+    n = len(xs); sx, sy = sum(xs), sum(ys)
+    lam = (n*sum(x*y for x, y in zip(xs, ys)) - sx*sy) / (n*sum(x*x for x in xs) - sx*sx)
+    mean_f = sum(final_spread)/n_trials
+    var_f = sum((x-mean_f)**2 for x in final_spread)/n_trials
+    print(f"تجارب: {n_trials} | تباين تسلسل الأحداث: {seq_div}/{n_trials}")
+    print(f"λ ≈ {lam:.4f}")
+    print(f"ωA النهائية: mean={mean_f:.4f} , var={var_f:.2e}")
+    return lam
+
+if __name__ == "__main__":
+    lyapunov_experiment()
+    
